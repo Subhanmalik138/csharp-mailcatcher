@@ -73,7 +73,7 @@ dotnet test MailCatcher.sln
 
 - **C# 12 / .NET 8** — no third-party runtime dependencies
 - **Kestrel** (ASP.NET Core minimal APIs) for the inbox and REST API
-- **xUnit** for tests; `TcpClient`/`HttpClient` against real loopback servers for integration coverage
+- **xUnit** for tests; SMTP sessions run over Unix-domain sockets and the HTTP API via TestServer, so the whole suite runs anywhere, including sandboxes where TCP loopback is blocked
 
 ## Project layout
 
