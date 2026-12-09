@@ -37,6 +37,8 @@ public sealed class SmtpServer
     }
 
     public int Port => _options.Port;
+    /// <summary>Actual bound port (differs from <see cref="Port"/> when 0 was requested).</summary>
+    public int LocalPort => _listener is null ? _options.Port : ((IPEndPoint)_listener.LocalEndpoint).Port;
     public bool IsRunning => _acceptLoop is { IsCompleted: false };
 
     public Task StartAsync(CancellationToken cancellationToken = default)
@@ -76,33 +78,41 @@ public sealed class SmtpServer
 
     private async Task HandleClientAsync(TcpClient client, CancellationToken ct)
     {
-        var remote = client.Client.RemoteEndPoint?.ToString() ?? "?";
         using var _ = client;
         try
         {
-            await using var stream = client.GetStream();
-            using var reader = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
-            await using var writer = new StreamWriter(stream, Encoding.ASCII, leaveOpen: true)
-            {
-                AutoFlush = true,
-                NewLine = "\r\n",
-            };
-
-            await writer.WriteLineAsync("220 localhost MailCatcher ESMTP ready");
-            var session = new Session(_store, _options, _log);
-
-            while (!ct.IsCancellationRequested)
-            {
-                var line = await reader.ReadLineAsync(ct);
-                if (line is null) break; // client disconnected
-                if (await session.HandleLineAsync(line, reader, writer, ct)) break; // QUIT
-            }
+            await HandleConnectionAsync(client.GetStream(), ct);
         }
         catch (OperationCanceledException) { }
         catch (IOException) { /* client went away mid-conversation */ }
         catch (Exception ex)
         {
-            _log?.Invoke($"SMTP error from {remote}: {ex.Message}");
+            _log?.Invoke($"SMTP error from {client.Client.RemoteEndPoint?.ToString() ?? "?"}: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Runs one SMTP conversation over any duplex stream. The TCP listener is
+    /// just one caller; tests drive this over Unix-domain sockets, where the
+    /// sandbox's TCP block does not apply.
+    /// </summary>
+    public async Task HandleConnectionAsync(Stream stream, CancellationToken ct)
+    {
+        using var reader = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
+        await using var writer = new StreamWriter(stream, Encoding.ASCII, leaveOpen: true)
+        {
+            AutoFlush = true,
+            NewLine = "\r\n",
+        };
+
+        await writer.WriteLineAsync("220 localhost MailCatcher ESMTP ready");
+        var session = new Session(_store, _options, _log);
+
+        while (!ct.IsCancellationRequested)
+        {
+            var line = await reader.ReadLineAsync(ct);
+            if (line is null) break; // client disconnected
+            if (await session.HandleLineAsync(line, reader, writer, ct)) break; // QUIT
         }
     }
 
@@ -196,7 +206,7 @@ public sealed class SmtpServer
                     await writer.WriteLineAsync("354 End data with <CRLF>.<CRLF>");
                     var raw = await ReadDataAsync(reader, writer, ct);
                     if (raw is null) return false; // oversize, already rejected
-                    var message = _store.Save(raw);
+                    var message = _store.Save(raw, _recipients.ToList());
                     _log?.Invoke($"Captured {message.Id} from {message.From} ({raw.Length} bytes)");
                     Reset();
                     await writer.WriteLineAsync($"250 OK queued as {message.Id}");

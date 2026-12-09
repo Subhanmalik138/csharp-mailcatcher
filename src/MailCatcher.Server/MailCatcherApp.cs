@@ -11,7 +11,13 @@ public static class MailCatcherApp
         builder.WebHost.UseUrls($"http://127.0.0.1:{httpPort}");
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
         var app = builder.Build();
+        Configure(app, store);
+        return app;
+    }
 
+    /// <summary>Maps the inbox page and REST API onto an already-built app.</summary>
+    public static void Configure(WebApplication app, MailStore store)
+    {
         app.MapGet("/", () => Results.Content(InboxHtml.Page, "text/html"));
 
         app.MapGet("/api/stats", () => Results.Json(new
@@ -48,7 +54,5 @@ public static class MailCatcherApp
             store.Clear();
             return Results.NoContent();
         });
-
-        return app;
     }
 }

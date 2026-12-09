@@ -34,8 +34,13 @@ public sealed class MailStore
     public string DataDir => _dataDir;
     public int Count { get { lock (_gate) return _index.Count; } }
 
-    /// <summary>Parse, store and index one raw message. Returns the stored message.</summary>
-    public MailMessage Save(byte[] raw)
+    /// <summary>
+    /// Parse, store and index one raw message. Returns the stored message.
+    /// When the SMTP envelope recipients are known, pass them in: the inbox
+    /// shows who the mail was actually sent to, which is what matters for
+    /// BCC — BCC recipients never appear in the headers.
+    /// </summary>
+    public MailMessage Save(byte[] raw, List<string>? envelopeRecipients = null)
     {
         var parsed = MimeParser.Parse(raw);
         var id = NewId();
@@ -44,7 +49,7 @@ public sealed class MailStore
             Id = id,
             ReceivedAt = DateTimeOffset.UtcNow,
             From = parsed.From,
-            To = parsed.To,
+            To = envelopeRecipients ?? parsed.To,
             Cc = parsed.Cc,
             Subject = parsed.Subject,
             Headers = parsed.Headers,
@@ -82,7 +87,9 @@ public sealed class MailStore
             Id = id,
             ReceivedAt = entry?.ReceivedAt ?? DateTimeOffset.UtcNow,
             From = parsed.From,
-            To = parsed.To,
+            // The index holds the envelope recipients (BCC-correct); the raw
+            // headers only know what the sender chose to disclose.
+            To = entry?.To ?? parsed.To,
             Cc = parsed.Cc,
             Subject = parsed.Subject,
             Headers = parsed.Headers,

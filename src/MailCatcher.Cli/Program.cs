@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using MailCatcher.Core;
 using MailCatcher.Server;
@@ -60,8 +61,17 @@ internal static class Program
 
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
+        // SIGTERM (e.g. from `timeout`, Docker stop, systemd) is not covered
+        // by CancelKeyPress — without this, `serve` ignores it and hangs.
+        using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, ctx =>
+        {
+            ctx.Cancel = true;
+            cts.Cancel();
+        });
 
+        Console.WriteLine("Starting SMTP server...");
         await smtp.StartAsync(cts.Token);
+        Console.WriteLine("Starting web inbox...");
         await app.StartAsync(cts.Token);
         Console.WriteLine($"MailCatcher running — SMTP on 127.0.0.1:{smtp.Port}, inbox at http://127.0.0.1:{httpPort}");
         Console.WriteLine($"Data directory: {store.DataDir}");
